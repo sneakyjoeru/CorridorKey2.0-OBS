@@ -541,7 +541,7 @@ static void *corridor_key_create(obs_data_t *settings, obs_source_t *context)
 		filter->despill_param = gs_effect_get_param_by_name(filter->effect, "despill_strength");
 		filter->denoise_param = gs_effect_get_param_by_name(filter->effect, "denoise");
 		filter->antialias_param =
-			gs_effect_get_param_by_name(filter->effect, "antialias_edges");
+			gs_effect_get_param_by_name(filter->effect, "antialias");
 		filter->plate_param = gs_effect_get_param_by_name(filter->effect, "plate_image");
 		filter->frame_param = gs_effect_get_param_by_name(filter->effect, "frame_image");
 		filter->plate_tolerance_param =
