@@ -11,6 +11,7 @@ uniform float similarity = 0.35;
 uniform float smoothness = 0.10;
 uniform float despill_strength = 0.6;
 uniform float denoise = 1.0;
+uniform float antialias = 0.3;
 
 // Static background removal: one frame of the empty background, captured by
 // the C side, plus this frame copied through the same pass, so both textures
@@ -84,6 +85,21 @@ float FilteredKeyDist(float3 rgb, float2 uv, float3 keynrm)
 	 return lerp(KeyDist(rgb, keynrm), d, saturate(denoise));
 }
 
+// OBS textures are premultiplied; key on the straight color.
+float3 Unpremult(float4 c)
+{
+	return c.rgb * ((c.a > 0.) ? (1. / c.a) : 0.);
+}
+
+// Key mask for one pixel: 0 = keyed out, 1 = kept. The smoothness slider
+// widens the alpha ramp between the two.
+float MaskAt(float3 srgb, float2 uv, float3 keynrm)
+{
+	 float dist = FilteredKeyDist(srgb, uv, keynrm);
+	 float base = dist - similarity;
+	 return pow(saturate(base / max(smoothness, 1e-4)), 1.5);
+}
+
 // --- Static background removal ("plate") --------------------------------
 // The C side captures one frame of the empty background into plate_image;
 // every pixel within plate_tolerance of that stored frame is keyed out. The
@@ -133,15 +149,33 @@ float3 Despill(float3 c)
 float4 PSChromaKeyPro(VertData v_in) : TARGET
 {
 	float4 rgba = image.Sample(textureSampler, v_in.uv);
-	// OBS textures are premultiplied: key on straight color (as the
-	// built-in chroma_key_filter_v2.effect does), premultiply the result.
-	rgba.rgb *= (rgba.a > 0.) ? (1. / rgba.a) : 0.;
+	// Key on straight color (as the built-in chroma_key_filter_v2.effect
+	// does); the result is premultiplied again at the end.
+	rgba.rgb = Unpremult(rgba);
 
 	 float3 keynrm = normRGB(toLinear(key_color.rgb));
 
-	 float dist = FilteredKeyDist(rgba.rgb, v_in.uv, keynrm);
-	 float base = dist - similarity;
-	 float mask = pow(saturate(base / max(smoothness, 1e-4)), 1.5);
+	 float mask = MaskAt(rgba.rgb, v_in.uv, keynrm);
+
+	 // Antialias edges: feather the mask by blending in the cross-neighbor
+	 // mask average, smoothing jagged key boundaries for downstream filters.
+	 // 0 = off, 1 = full feather.
+	 if (antialias > 0.0) {
+		 float2 h = uv_pixel_interval;
+		 float4 nb;
+		 float sum = mask;
+
+		 nb = image.Sample(textureSampler, v_in.uv + float2(h.x, 0.0));
+		 sum += MaskAt(Unpremult(nb), v_in.uv + float2(h.x, 0.0), keynrm);
+		 nb = image.Sample(textureSampler, v_in.uv + float2(-h.x, 0.0));
+		 sum += MaskAt(Unpremult(nb), v_in.uv + float2(-h.x, 0.0), keynrm);
+		 nb = image.Sample(textureSampler, v_in.uv + float2(0.0, h.y));
+		 sum += MaskAt(Unpremult(nb), v_in.uv + float2(0.0, h.y), keynrm);
+		 nb = image.Sample(textureSampler, v_in.uv + float2(0.0, -h.y));
+		 sum += MaskAt(Unpremult(nb), v_in.uv + float2(0.0, -h.y), keynrm);
+
+		 mask = lerp(mask, sum / 5.0, saturate(antialias));
+	 }
 
 	 // Despill the whole foreground, like CorridorKey's reference
 	 // (_despill_average_srgb_torch: fg*(1-s) + despilled*s). Gating it by

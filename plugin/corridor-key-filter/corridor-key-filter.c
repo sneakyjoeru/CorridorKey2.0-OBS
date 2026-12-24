@@ -16,6 +16,7 @@
 #define SETTING_SMOOTHNESS  "smoothness"
 #define SETTING_DESPILL     "despill_strength"
 #define SETTING_DENOISE     "denoise"
+#define SETTING_ANTIALIAS   "antialias_edges"
 #define SETTING_PLATE_MODE  "plate_mode"
 #define SETTING_PLATE_TOLERANCE "plate_tolerance"
 #define SETTING_PLATE_SOFTNESS "plate_softness"
@@ -38,6 +39,7 @@ struct corridor_key_filter_data {
 	gs_eparam_t *smoothness_param;
 	gs_eparam_t *despill_param;
 	gs_eparam_t *denoise_param;
+	gs_eparam_t *antialias_param;
 	gs_eparam_t *plate_param;
 	gs_eparam_t *frame_param;
 	gs_eparam_t *plate_tolerance_param;
@@ -53,6 +55,7 @@ struct corridor_key_filter_data {
 	float smoothness;
 	float despill;
 	float denoise;
+	float antialias;
 
 	/* Static background removal: one frame of the empty background
 	 * ("plate") captured on demand, plus a per-frame copy of the live frame
@@ -111,6 +114,7 @@ static inline void settings_update(struct corridor_key_filter_data *filter, obs_
 	filter->smoothness = (float)obs_data_get_int(settings, SETTING_SMOOTHNESS) / 1000.0f;
 	filter->despill = (float)obs_data_get_int(settings, SETTING_DESPILL) / 1000.0f;
 	filter->denoise = (float)obs_data_get_double(settings, SETTING_DENOISE);
+	filter->antialias = (float)obs_data_get_int(settings, SETTING_ANTIALIAS) / 1000.0f;
 
 	filter->plate_mode = obs_data_get_bool(settings, SETTING_PLATE_MODE);
 	filter->plate_tolerance = (float)obs_data_get_int(settings, SETTING_PLATE_TOLERANCE) / 1000.0f;
@@ -536,6 +540,8 @@ static void *corridor_key_create(obs_data_t *settings, obs_source_t *context)
 		filter->smoothness_param = gs_effect_get_param_by_name(filter->effect, "smoothness");
 		filter->despill_param = gs_effect_get_param_by_name(filter->effect, "despill_strength");
 		filter->denoise_param = gs_effect_get_param_by_name(filter->effect, "denoise");
+		filter->antialias_param =
+			gs_effect_get_param_by_name(filter->effect, "antialias_edges");
 		filter->plate_param = gs_effect_get_param_by_name(filter->effect, "plate_image");
 		filter->frame_param = gs_effect_get_param_by_name(filter->effect, "frame_image");
 		filter->plate_tolerance_param =
@@ -572,6 +578,7 @@ static void *corridor_key_create(obs_data_t *settings, obs_source_t *context)
 	obs_data_set_default_int(settings, SETTING_SMOOTHNESS, 100);
 	obs_data_set_default_int(settings, SETTING_DESPILL, 600);
 	obs_data_set_default_double(settings, SETTING_DENOISE, 1.0);
+	obs_data_set_default_int(settings, SETTING_ANTIALIAS, 300);
 	obs_data_set_default_bool(settings, SETTING_PLATE_MODE, false);
 	obs_data_set_default_int(settings, SETTING_PLATE_TOLERANCE, 60);
 	obs_data_set_default_int(settings, SETTING_PLATE_SOFTNESS, 60);
@@ -693,6 +700,7 @@ static void corridor_key_render(void *data, gs_effect_t *effect)
 			gs_effect_set_float(filter->smoothness_param, filter->smoothness);
 			gs_effect_set_float(filter->despill_param, filter->despill);
 			gs_effect_set_float(filter->denoise_param, filter->denoise);
+			gs_effect_set_float(filter->antialias_param, filter->antialias);
 
 			if (plate_tex && frame_tex && filter->plate_param && filter->frame_param) {
 				/* Both textures come from the same copy pass, so bind
@@ -775,27 +783,28 @@ static obs_properties_t *corridor_key_properties(void *data)
 {
 	obs_properties_t *props = obs_properties_create();
 
-	obs_properties_add_color(props, SETTING_KEY_COLOR, "Key color (sample your screen)");
+	obs_properties_add_color(props, SETTING_KEY_COLOR, "Key color");
 	obs_properties_add_int_slider(props, SETTING_SIMILARITY, "Similarity", 1, 1000, 1);
 	obs_properties_add_int_slider(props, SETTING_SMOOTHNESS, "Smoothness", 1, 1000, 1);
 	obs_properties_add_int_slider(props, SETTING_DESPILL, "Despill strength", 0, 1000, 1);
-	obs_properties_add_float_slider(props, SETTING_DENOISE, "Denoise (edge blur of key distance)", 0.0, 1.0, 0.01);
+	obs_properties_add_float_slider(props, SETTING_DENOISE, "Denoise", 0.0, 1.0, 0.01);
+	obs_properties_add_int_slider(props, SETTING_ANTIALIAS, "Antialias edges", 0, 1000, 1);
 
 	obs_properties_add_bool(props, SETTING_MOTION_MODE,
-				"Keep only the moving subject (removes everything static)");
+				"Keep only moving subject");
 	obs_properties_add_int_slider(props, SETTING_MOTION_SENSITIVITY,
-				      "Motion threshold (raise until the static background goes away)",
+				      "Motion threshold",
 				      5, 600, 5);
 	obs_properties_add_int_slider(props, SETTING_MOTION_HOLD,
-				      "Hide static objects after (seconds x10)", 10, 600, 10);
+				      "Hide static after (sec x10)", 10, 600, 10);
 
 	obs_properties_add_bool(props, SETTING_PLATE_MODE,
-				"Remove static background (captured plate)");
+				"Remove static background");
 	obs_properties_add_int_slider(props, SETTING_PLATE_TOLERANCE, "Plate tolerance", 1, 1000, 1);
 	obs_properties_add_int_slider(props, SETTING_PLATE_SOFTNESS, "Plate softness", 1, 1000, 1);
 	obs_properties_add_int_slider(props, SETTING_PLATE_DELAY,
-				      "Auto-capture delay (seconds, 0 = manual only)", 0, 30, 1);
-	obs_properties_add_button2(props, "plate_capture", "Capture plate now (be out of frame)",
+				      "Auto-capture delay (sec)", 0, 30, 1);
+	obs_properties_add_button2(props, "plate_capture", "Capture plate now",
 				  plate_capture_clicked, data);
 	obs_properties_add_button2(props, "plate_clear", "Clear captured plate", plate_clear_clicked,
 				  data);
